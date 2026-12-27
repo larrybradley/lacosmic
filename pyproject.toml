@@ -24,10 +24,10 @@ classifiers = [
     'Topic :: Scientific/Engineering :: Astronomy',
 ]
 dynamic = ['version']
-requires-python = '>=3.12'
+requires-python = '>=3.13'
 dependencies = [
-    'astropy>=7.0',
-    'numpy>=2.0',
+    'astropy>=7.1',
+    'numpy>=2.3',
     'scipy>=1.15',
 ]
 
@@ -43,17 +43,17 @@ test = [
     'pytest-doctestplus>=1.4',
 ]
 docs = [
-    'matplotlib>=3.10',
-    'numpydoc>=1.8',
-    'pydata-sphinx-theme>=0.16',
+    'matplotlib>=3.11',
+    'numpydoc>=1.9',
+    'pydata-sphinx-theme>=0.17',
     'sphinx>=8.2',  # keep in sync with docs/conf.py
     'sphinx-astropy>=1.11',
-    'sphinx-automodapi>=0.18',
+    'sphinx-automodapi>=0.19',
     'sphinx-copybutton>=0.5',
 ]
 dev = [
     'lacosmic[docs,test]',
-    'pre-commit>=4.0',
+    'pre-commit>=4.1',
     'tox>=4.24',
 ]
 
@@ -80,7 +80,7 @@ namespaces = false
 ]
 
 [tool.pytest]
-minversion = "9.0"
+minversion = '9.0'
 testpaths = [
     'lacosmic',
     'docs',
@@ -182,8 +182,8 @@ checks = [
     'SS06',  # single-line summary
 ]
 
-# don't report on objects that match any of these regex;
-# remember to use single quotes for regex in TOML
+# Do not report on objects that match any of these regex.
+# Remember to use single quotes for regex in TOML.
 exclude = [
     '__init__',
     '\._.*',  # private functions/methods
