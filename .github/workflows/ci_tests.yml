@@ -30,14 +30,8 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            python: '3.12'
-            tox_env: 'py312-test-oldestdeps'
-            allow_failure: false
-            prefix: ''
-
-          - os: ubuntu-latest
-            python: '3.12'
-            tox_env: 'py312-test'
+            python: '3.13'
+            tox_env: 'py313-test-oldestdeps'
             allow_failure: false
             prefix: ''
 

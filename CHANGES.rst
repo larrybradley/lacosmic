@@ -4,11 +4,13 @@
 General
 ^^^^^^^
 
-- The minimum required Python is now 3.12. [#90]
+- The minimum required Python is now 3.13. [#90, #99]
+
+- The minimum required NumPy is now 2.3. [#99]
 
 - The minimum required SciPy is now 1.15. [#94]
 
-- The minimum required Astropy is now 7.0. [#94]
+- The minimum required Astropy is now 7.1. [#94, #99]
 
 New Features
 ^^^^^^^^^^^^
