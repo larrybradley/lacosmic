@@ -34,13 +34,13 @@ Requirements
 
 ``lacosmic`` has the following runtime dependencies:
 
-* `Python <https://www.python.org/>`_ 3.12 or later
+* `Python <https://www.python.org/>`_ 3.13 or later
 
-* `NumPy <https://numpy.org/>`_ 2.0 or later
+* `NumPy <https://numpy.org/>`_ 2.3 or later
 
 * `SciPy <https://scipy.org/>`_ 1.15 or later
 
-* `Astropy <https://www.astropy.org/>`_ 7.0 or later
+* `Astropy <https://www.astropy.org/>`_ 7.1 or later
 
 
 Installing the latest released version
