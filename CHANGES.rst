@@ -15,6 +15,14 @@ General
 - Cleaning the cosmic-ray pixels in ``remove_cosmics`` is now
   significantly faster for images with many cosmic rays.
 
+- ``lacosmic`` now includes a compiled extension, which is written in
+  Cython. Building it from source requires a C compiler.
+
+- The median filtering in ``remove_cosmics``, which takes most of the
+  run time, now uses a compiled selection network. It is about 5 to 15
+  times faster for float64 images and 10 to 30 times faster for float32
+  images, with identical results.
+
 - The peak memory used by ``remove_cosmics`` is reduced by about 40%.
   The Laplacian image is now computed without making a subsampled
   image.

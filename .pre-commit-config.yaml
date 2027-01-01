@@ -70,11 +70,19 @@ repos:
     hooks:
       - id: isort
         name: isort (python)
+      - id: isort
+        name: isort (cython)
+        types: [cython]
 
   - repo: https://github.com/PyCQA/flake8
     rev: 7.5.0
     hooks:
       - id: flake8
+
+  - repo: https://github.com/MarcoGorelli/cython-lint
+    rev: v0.22.1
+    hooks:
+      - id: cython-lint
 
   - repo: https://github.com/zizmorcore/zizmor-pre-commit
     rev: v1.33.1

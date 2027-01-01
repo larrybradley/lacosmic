@@ -32,7 +32,7 @@ jobs:
     permissions:
       contents: none
 
-    uses: OpenAstronomy/github-actions-workflows/.github/workflows/publish_pure_python.yml@1285b95e32c783cfa40eb2ffbd6ca4cd023fb884 # v3.2.2
+    uses: OpenAstronomy/github-actions-workflows/.github/workflows/publish.yml@1285b95e32c783cfa40eb2ffbd6ca4cd023fb884 # v3.2.2
 
     if: |
       github.repository == 'larrybradley/lacosmic' &&
@@ -48,6 +48,20 @@ jobs:
 
       test_extras: test
       test_command: pytest -p no:warnings --pyargs lacosmic
+      targets: |
+        # Linux wheels
+        - cp3*-manylinux_x86_64
+        - target: cp3*-manylinux_aarch64
+          runs-on: ubuntu-24.04-arm
+
+        # MacOS X wheels
+        - target: cp3*-macosx_x86_64
+          runs-on: macos-26-intel
+        - cp3*-macosx_arm64
+
+        # Windows wheels
+        - cp3*-win_amd64
+        - cp3*-win_arm64
 
   upload:
     # This job publishes the built wheels to PyPI for all tags, except

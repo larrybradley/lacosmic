@@ -14,6 +14,8 @@ from astropy.utils.masked import Masked
 from numpy.lib.stride_tricks import sliding_window_view
 from scipy import ndimage
 
+from lacosmic._median import median_filter
+
 __all__ = ['remove_cosmics']
 
 _OPTIONAL_ARGS = ['error', 'mask', 'background', 'effective_gain',
@@ -26,6 +28,10 @@ _CLEAN_CHUNK_SIZE = 4096
 # Laplacian for each border mode
 _LAPLACIAN_PAD_MODES = {'reflect': 'edge', 'constant': 'constant',
                         'nearest': 'edge', 'mirror': 'edge', 'wrap': 'wrap'}
+
+# The numpy.pad mode that is equivalent to each border mode
+_PAD_MODES = {'reflect': 'symmetric', 'constant': 'constant',
+              'nearest': 'edge', 'mirror': 'reflect', 'wrap': 'wrap'}
 
 
 @deprecated(since='1.4', message=('The lacosmic function is deprecated and '
@@ -164,7 +170,7 @@ def remove_cosmics(data, contrast, cr_threshold, neighbor_threshold,
 
     n_threads : int, optional
         The number of threads to use for the median filtering, which
-        dominates the run time. The default is 1 (no multithreading).
+        takes most of the run time. The default is 1 (no multithreading).
         When ``n_threads`` > 1, the image is divided into chunks along
         the y-axis that are filtered concurrently. The results are
         identical to the single-threaded computation.
@@ -197,7 +203,7 @@ def remove_cosmics(data, contrast, cr_threshold, neighbor_threshold,
         mask = mask | data_mask
     unmasked = ~mask
     final_crmask = np.zeros(data.shape, dtype=bool)
-    clean_data = np.array(data)
+    clean_data = np.array(data, dtype=data.dtype.newbyteorder('='))
     if not unmasked.any():
         # No cosmic rays can be identified
         maxiter = 0
@@ -426,38 +432,30 @@ def _median_filter(data, size, border_mode, n_threads):
     """
     Median filter an image with a square window, using multiple threads.
 
-    The image is divided into strips along the y-axis that are filtered
-    concurrently. `scipy.ndimage.median_filter` releases the global
-    interpreter lock (GIL). Each strip is filtered together with the
-    rows next to it that its windows overlap, so the result is
-    identical to filtering the whole image.
+    The image is padded according to the border mode and divided into
+    strips along the y-axis that are filtered concurrently. The median
+    filter releases the global interpreter lock (GIL). An image that is
+    not float32 is filtered as float64.
     """
+    if data.dtype != np.float32:
+        data = np.asarray(data, dtype=np.float64)
+    half = size // 2
+    padded = np.pad(data, half, mode=_PAD_MODES[border_mode])
+    result = np.empty(data.shape, dtype=data.dtype)
+
     ny = data.shape[0]
     n_strips = min(n_threads, ny)
-    if n_strips == 1:
-        return ndimage.median_filter(data, size=size, mode=border_mode)
-
-    half = size // 2
     edges = np.linspace(0, ny, n_strips + 1).astype(int)
-    result = np.empty_like(data)
 
     def filter_strip(index):
         start, stop = edges[index], edges[index + 1]
-        if border_mode == 'wrap':
-            # The rows beyond the top and bottom image edges come from
-            # the opposite edge of the image
-            n_above = half
-            strip = data[np.arange(start - half, stop + half) % ny]
-        else:
-            # The border mode is applied by the filter to the strips at
-            # the top and bottom image edges
-            n_above = min(start, half)
-            strip = data[start - n_above:stop + half]
-        filtered = ndimage.median_filter(strip, size=size, mode=border_mode)
-        result[start:stop] = filtered[n_above:n_above + stop - start]
+        median_filter(padded[start:stop + 2 * half], result[start:stop], size)
 
-    with ThreadPoolExecutor(n_strips) as executor:
-        list(executor.map(filter_strip, range(n_strips)))
+    if n_strips == 1:
+        filter_strip(0)
+    else:
+        with ThreadPoolExecutor(n_strips) as executor:
+            list(executor.map(filter_strip, range(n_strips)))
     return result
 
 

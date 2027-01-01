@@ -174,6 +174,22 @@ class TestRemoveCosmics:
             lambda: remove_cosmics(data, 2, 5, 3, error=error))
         assert_allclose(peak_many / peak_single, 1.0, atol=0.5)
 
+    @pytest.mark.parametrize('dtype', ['>f4', '>f8', np.float16])
+    def test_dtype(self, scene, dtype):
+        """
+        Test data that is not a native float32 or float64 array, such as
+        the big-endian arrays read from FITS files.
+        """
+        data, error, crmask_ref = scene
+        data = data.astype(dtype)
+        native = data.astype(data.dtype.newbyteorder('='))
+        expected = remove_cosmics(native, 1, 40, 50, error=error)
+        clean, crmask = remove_cosmics(data, 1, 40, 50,
+                                       error=error.astype(dtype))
+        assert_array_equal(crmask, crmask_ref)
+        assert_array_equal(crmask, expected[1])
+        assert_array_equal(clean, expected[0])
+
     def test_peak_memory(self):
         """
         Test that the peak memory is a modest multiple of the image

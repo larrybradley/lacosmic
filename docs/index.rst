@@ -54,6 +54,15 @@ The latest released version can be installed with
 .. _pip: https://pip.pypa.io/en/latest/
 
 
+Building from source
+--------------------
+
+``lacosmic`` includes a compiled extension. Building it from the source
+distribution requires a C compiler. The other build dependencies (such
+as Cython) are automatically installed into a temporary build
+environment by `pip`_.
+
+
 User Guide
 ==========
 
