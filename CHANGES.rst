@@ -22,6 +22,11 @@ New Features
   ``error``, ``background``, ``effective_gain``, and ``readnoise``
   inputs. The cleaned image then has the units of ``data``.
 
+- The ``remove_cosmics`` ``data`` input can now be a
+  ``numpy.ma.MaskedArray`` or an ``astropy.utils.masked.Masked`` array.
+  Its masked values are combined with the ``mask`` input. The cleaned
+  image is not a masked array.
+
 Bug Fixes
 ^^^^^^^^^
 
@@ -58,9 +63,10 @@ API Changes
   will be keyword-only in a future version.
 
 - The ``remove_cosmics`` array inputs must now be ``numpy.ndarray`` or
-  ``Quantity`` objects. Lists and masked arrays raise a ``TypeError``.
-  The ``error``, ``mask``, ``background``, and ``effective_gain`` arrays
-  must have the same shape as ``data``, which must be a 2D array.
+  ``Quantity`` objects. Lists raise a ``TypeError``, as do masked arrays
+  for all inputs except ``data``. The ``error``, ``mask``,
+  ``background``, and ``effective_gain`` arrays must have the same shape
+  as ``data``, which must be a 2D array.
 
 - If any of the ``remove_cosmics`` ``data``, ``error``, ``background``,
   ``effective_gain``, or ``readnoise`` inputs is a ``Quantity``, then
