@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 from astropy import log
 from astropy.utils.exceptions import AstropyDeprecationWarning
+from astropy.utils.masked import Masked
 from numpy.testing import assert_allclose, assert_array_equal, assert_equal
 
 import lacosmic as lacosmic_package
@@ -285,6 +286,74 @@ class TestMask:
         assert_array_equal(clean, data)
 
 
+@pytest.mark.parametrize('masked_class', [np.ma.MaskedArray, Masked])
+class TestMaskedData:
+    """
+    Tests for remove_cosmics with masked data arrays.
+    """
+
+    def test_masked_data(self, scene, masked_class):
+        """
+        Test that the mask of a masked data array is used as the mask
+        and that the cleaned image is not a masked array.
+        """
+        data, error, crmask_ref = scene
+        mask = crmask_ref.copy()
+        mask[0:10, 0:10] = False
+        expected = remove_cosmics(data, 1, 40, 50, error=error, mask=mask)
+        clean, crmask = remove_cosmics(masked_class(data, mask=mask), 1, 40,
+                                       50, error=error)
+        assert_equal(type(clean), np.ndarray)
+        assert_array_equal(clean, expected[0])
+        assert_array_equal(crmask, expected[1])
+        assert_array_equal(crmask, crmask_ref & ~mask)
+
+    def test_mask_union(self, scene, masked_class):
+        """
+        Test that the mask of a masked data array is combined with the
+        input mask.
+        """
+        data, error, crmask_ref = scene
+        mask1 = crmask_ref.copy()
+        mask1[0:10] = False
+        mask2 = crmask_ref.copy()
+        mask2[:, 0:10] = False
+        expected = remove_cosmics(data, 1, 40, 50, error=error,
+                                  mask=mask1 | mask2)
+        clean, crmask = remove_cosmics(masked_class(data, mask=mask1), 1, 40,
+                                       50, error=error, mask=mask2)
+        assert_array_equal(clean, expected[0])
+        assert_array_equal(crmask, expected[1])
+
+    def test_no_masked_values(self, scene, masked_class):
+        """
+        Test a masked data array that has no masked values.
+        """
+        data, error, crmask_ref = scene
+        clean, crmask = remove_cosmics(masked_class(data), 1, 40, 50,
+                                       error=error)
+        assert_equal(type(clean), np.ndarray)
+        assert_array_equal(crmask, crmask_ref)
+        assert_cleaned(clean, data, crmask_ref)
+
+
+def test_masked_quantity(scene):
+    """
+    Test that a masked Quantity data array gives a Quantity that is not
+    masked.
+    """
+    data, error, crmask_ref = scene
+    mask = crmask_ref.copy()
+    mask[0:10, 0:10] = False
+    expected = remove_cosmics(data, 1, 40, 50, error=error, mask=mask)
+    clean, crmask = remove_cosmics(Masked(data << u.Jy, mask=mask), 1, 40, 50,
+                                   error=error << u.Jy)
+    assert_equal(type(clean), u.Quantity)
+    assert_equal(clean.unit, u.Jy)
+    assert_array_equal(clean.value, expected[0])
+    assert_array_equal(crmask, expected[1])
+
+
 class TestInputValidation:
     """
     Tests for the remove_cosmics input validation.
@@ -302,20 +371,15 @@ class TestInputValidation:
 
     @pytest.mark.parametrize('name', ['data', 'error', 'mask', 'background',
                                       'effective_gain'])
-    @pytest.mark.parametrize('kind', ['list', 'masked'])
-    def test_not_ndarray(self, scene, name, kind):
+    def test_not_ndarray(self, scene, name):
         """
-        Test that inputs that are not plain arrays raise an error.
+        Test that inputs that are not arrays raise an error.
         """
         data, error, crmask = scene
         kwargs = {'data': data, 'error': error, 'mask': crmask,
                   'background': np.zeros(data.shape),
                   'effective_gain': np.ones(data.shape)}
-        value = kwargs[name]
-        if kind == 'list':
-            kwargs[name] = value.tolist()
-        else:
-            kwargs[name] = np.ma.MaskedArray(value)
+        kwargs[name] = kwargs[name].tolist()
         if name == 'effective_gain':
             kwargs['error'] = None
             kwargs['readnoise'] = 1.0
@@ -323,6 +387,27 @@ class TestInputValidation:
         match = f'{name} must be a numpy.ndarray'
         with pytest.raises(TypeError, match=match):
             remove_cosmics(kwargs.pop('data'), 1, 40, 50, **kwargs)
+
+    @pytest.mark.parametrize('name', ['error', 'mask', 'background',
+                                      'effective_gain'])
+    @pytest.mark.parametrize('masked_class', [np.ma.MaskedArray, Masked])
+    def test_masked_not_allowed(self, scene, name, masked_class):
+        """
+        Test that masked arrays raise an error for all inputs except for
+        the data.
+        """
+        data, error, crmask = scene
+        kwargs = {'error': error, 'mask': crmask,
+                  'background': np.zeros(data.shape),
+                  'effective_gain': np.ones(data.shape)}
+        kwargs[name] = masked_class(kwargs[name])
+        if name == 'effective_gain':
+            kwargs['error'] = None
+            kwargs['readnoise'] = 1.0
+
+        match = f'{name} must not be a masked array'
+        with pytest.raises(TypeError, match=match):
+            remove_cosmics(data, 1, 40, 50, **kwargs)
 
     def test_error_scalar(self, scene):
         """

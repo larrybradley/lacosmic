@@ -9,6 +9,7 @@ from astropy import log
 from astropy.nddata import block_reduce, block_replicate
 from astropy.units import Quantity
 from astropy.utils.decorators import deprecated, future_keyword_only
+from astropy.utils.masked import Masked
 from numpy.lib.stride_tricks import sliding_window_view
 from scipy import ndimage
 
@@ -62,6 +63,9 @@ def remove_cosmics(data, contrast, cr_threshold, neighbor_threshold,
         ``data`` is a `~astropy.units.Quantity`, then ``error``,
         ``background``, ``effective_gain``, and ``readnoise`` must
         also be `~astropy.units.Quantity` objects if they are used.
+        ``data`` can also be a `~numpy.ma.MaskedArray` or a
+        `~astropy.utils.masked.Masked` array, whose masked values are
+        combined with ``mask``.
 
     contrast : float
         Contrast threshold between the Laplacian image and the
@@ -154,12 +158,13 @@ def remove_cosmics(data, contrast, cr_threshold, neighbor_threshold,
         The cosmic-ray cleaned image. Only the pixels identified as
         cosmic rays differ from the input ``data``. It is a
         `~astropy.units.Quantity` with the units of ``data`` if the
-        inputs have units.
+        inputs have units. It is never a masked array.
 
     crmask : `~numpy.ndarray` (bool)
         A mask image of the identified cosmic rays.  Cosmic-ray pixels
         have a value of `True`.
     """
+    data, data_mask = _split_masked_data(data)
     (data, error, background, effective_gain, readnoise,
      unit) = _strip_units(data, error, background, effective_gain, readnoise)
     _validate_inputs(data, mask, background)
@@ -171,6 +176,8 @@ def remove_cosmics(data, contrast, cr_threshold, neighbor_threshold,
 
     nonfinite = ~np.isfinite(data)
     mask = nonfinite if mask is None else (mask | nonfinite)
+    if data_mask is not None:
+        mask = mask | data_mask
     unmasked = ~mask
     final_crmask = np.zeros(data.shape, dtype=bool)
     clean_data = np.array(data)
@@ -244,6 +251,21 @@ def remove_cosmics(data, contrast, cr_threshold, neighbor_threshold,
     return clean_data, final_crmask
 
 
+def _split_masked_data(data):
+    """
+    Split a masked array into its plain data array and its mask.
+
+    Both `~numpy.ma.MaskedArray` and `~astropy.utils.masked.Masked`
+    arrays are split. Any other input is returned unchanged with a mask
+    of `None`.
+    """
+    if isinstance(data, Masked):
+        return data.unmasked, data.mask
+    if isinstance(data, np.ma.MaskedArray):
+        return np.ma.getdata(data), np.ma.getmaskarray(data)
+    return data, None
+
+
 def _strip_units(data, error, background, effective_gain, readnoise):
     """
     Remove the units from the inputs to `remove_cosmics`.
@@ -286,10 +308,11 @@ def _validate_array(value, name, shape=None):
     Validate that an input is a plain `~numpy.ndarray`, optionally with
     a given shape.
     """
-    if (not isinstance(value, np.ndarray)
-            or isinstance(value, (np.ma.MaskedArray, Quantity))):
-        msg = (f'{name} must be a numpy.ndarray that is not a masked array '
-               'or a Quantity')
+    if isinstance(value, (np.ma.MaskedArray, Masked)):
+        msg = f'{name} must not be a masked array'
+        raise TypeError(msg)
+    if not isinstance(value, np.ndarray) or isinstance(value, Quantity):
+        msg = f'{name} must be a numpy.ndarray'
         raise TypeError(msg)
 
     if shape is not None and value.shape != shape:
