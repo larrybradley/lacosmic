@@ -26,7 +26,9 @@ def make_cosmic_rays(shape, n_cosmics=50, intensity_range=(200, 1000),
         Number of cosmic ray trails to generate.
 
     intensity_range : tuple
-        Range of total intensities for the cosmic rays.
+        Range of intensities per pixel of trail length for the cosmic
+        rays. The total intensity of a cosmic ray is this value times
+        the length of its trail.
 
     length_range : tuple
         Range of lengths for the cosmic ray trails.
@@ -61,8 +63,8 @@ def make_cosmic_rays(shape, n_cosmics=50, intensity_range=(200, 1000),
         # Interpolate points along the trail
         num_points = int(length * 3) + 2
         t = np.linspace(0, 1, num_points)
-        rr = (r0 + t * (r1 - r0)).astype(int)
-        cc = (c0 + t * (c1 - c0)).astype(int)
+        rr = np.floor(r0 + t * (r1 - r0)).astype(int)
+        cc = np.floor(c0 + t * (c1 - c0)).astype(int)
 
         mask = (rr >= 0) & (rr < h) & (cc >= 0) & (cc < w)
         value = intensity / (num_points / length)
