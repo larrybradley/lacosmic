@@ -31,6 +31,10 @@ Bug Fixes
 - Fixed a bug in ``remove_cosmics`` where masked pixels next to a cosmic
   ray could be identified as cosmic rays and cleaned.
 
+- Fixed a bug in ``remove_cosmics`` where the pixels next to masked
+  pixels with low values (e.g., dead pixels or bad columns) could be
+  identified as cosmic rays.
+
 - Fixed a bug in ``remove_cosmics`` where a ``mask`` that did not have a
   boolean dtype was silently ignored. Such a mask now raises a
   ``TypeError``.

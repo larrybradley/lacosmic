@@ -197,10 +197,59 @@ class TestMask:
         assert_array_equal(clean[~crmask], data[~crmask])
         assert_equal(np.count_nonzero(~np.isfinite(clean[crmask])), 0)
 
-    def test_no_unmasked_pixels(self):
+    def test_masked_low_pixels(self):
         """
-        Test that a cosmic ray is flagged, but left unchanged, if there
-        are no unmasked pixels to clean it with.
+        Test that masked pixels with low values (e.g., a bad column) do
+        not make their neighbors look like cosmic rays.
+        """
+        rng = np.random.default_rng(3)
+        data = rng.normal(100, 3, (64, 64))
+        data[:, 30] = 0.0
+        data[10, 50] = -1000.0
+        mask = np.zeros(data.shape, dtype=bool)
+        mask[:, 30] = True
+        mask[10, 50] = True
+        error = np.full(data.shape, 3.0)
+        clean, crmask = remove_cosmics(data, 2, 5, 3, error=error, mask=mask)
+        assert_equal(np.count_nonzero(crmask), 0)
+        assert_array_equal(clean, data)
+
+    def test_masked_saturated_star(self):
+        """
+        Test that the unmasked wings of a star with a masked saturated
+        core are not identified as cosmic rays.
+        """
+        rng = np.random.default_rng(3)
+        yy, xx = np.mgrid[:61, :61]
+        star = 2.0e6 * np.exp(-((xx - 30)**2 + (yy - 30)**2) / 8.0)
+        saturation = 60000.0
+        data = np.minimum(rng.normal(100, 5, star.shape) + star, saturation)
+        mask = data >= saturation
+        error = np.sqrt(data + 25.0)
+        clean, crmask = remove_cosmics(data, 2, 5, 3, error=error, mask=mask)
+        assert_equal(np.count_nonzero(crmask), 0)
+        assert_array_equal(clean, data)
+
+    def test_nonfinite_region(self):
+        """
+        Test that a large region of non-finite pixels does not make its
+        neighbors look like cosmic rays and does not hide a cosmic ray
+        next to it.
+        """
+        rng = np.random.default_rng(1)
+        data = rng.normal(100, 3, (60, 60))
+        data[15:45, 15:45] = np.nan
+        data[30, 14] = 900.0  # cosmic ray next to the region
+        error = np.full(data.shape, 3.0)
+        clean, crmask = remove_cosmics(data, 2, 5, 3, error=error)
+        assert_equal(np.count_nonzero(crmask), 1)
+        assert_array_equal(crmask[30, 14], [True])
+        assert_array_equal(clean[~crmask], data[~crmask])
+
+    def test_isolated_unmasked_pixel(self):
+        """
+        Test that the only unmasked pixel of an image is not identified
+        as a cosmic ray.
         """
         data = np.ones((9, 9))
         data[4, 4] = 1.0e4
@@ -208,7 +257,18 @@ class TestMask:
         mask[4, 4] = False
         clean, crmask = remove_cosmics(data, 1, 2, 2, error=np.ones((9, 9)),
                                        mask=mask)
-        assert_array_equal(crmask, ~mask)
+        assert_equal(np.count_nonzero(crmask), 0)
+        assert_array_equal(clean, data)
+
+    def test_all_pixels_flagged(self):
+        """
+        Test that the image is returned unchanged if all of its pixels
+        are identified as cosmic rays, which leaves no pixels to clean
+        them with.
+        """
+        data = np.ones((9, 9))
+        clean, crmask = remove_cosmics(data, -1, -1, -1, error=np.ones((9, 9)))
+        assert_equal(np.count_nonzero(~crmask), 0)
         assert_array_equal(clean, data)
 
     @pytest.mark.parametrize('value', [1.0, np.nan, np.inf])

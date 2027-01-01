@@ -101,8 +101,9 @@ def remove_cosmics(data, contrast, cr_threshold, neighbor_threshold,
         value indicates the corresponding element of ``data`` is masked.
         Masked pixels are never identified as cosmic rays and are
         returned unchanged. They are also excluded when cleaning the
-        neighboring cosmic rays. It is highly recommended that saturated
-        stars be included in ``mask``.
+        neighboring cosmic rays. Cosmic rays next to bright masked
+        pixels are less likely to be identified. It is highly
+        recommended that saturated stars be included in ``mask``.
 
     background : float, 2D array, or `~astropy.units.Quantity`, optional
         The background level previously subtracted from the input
@@ -172,15 +173,12 @@ def remove_cosmics(data, contrast, cr_threshold, neighbor_threshold,
     mask = nonfinite if mask is None else (mask | nonfinite)
     unmasked = ~mask
     final_crmask = np.zeros(data.shape, dtype=bool)
+    clean_data = np.array(data)
     if not unmasked.any():
         # No cosmic rays can be identified
         maxiter = 0
-
-    # Replace the non-finite pixels by the local median while
-    # identifying cosmic rays so that they do not hide their neighbors
-    clean_data = np.array(data)
-    if nonfinite.any():
-        clean_data = _clean_masked_pixels(clean_data, nonfinite, mask)
+    elif mask.any():
+        clean_data = _fill_masked_pixels(clean_data, mask, nonfinite)
     if background is not None:
         clean_data += background
 
@@ -341,6 +339,37 @@ def _validate_noise_inputs(error, effective_gain, readnoise, shape):
     if np.any(effective_gain <= 0):
         msg = 'effective_gain must be positive'
         raise ValueError(msg)
+
+
+def _fill_masked_pixels(data, mask, nonfinite):
+    """
+    Fill masked pixels in an image used to identify cosmic rays.
+
+    The values of the masked pixels are used when identifying cosmic
+    rays in their neighbors. A masked pixel that is lower than its
+    surroundings (e.g., a dead pixel) makes its neighbors look like
+    cosmic rays. To prevent that, each masked pixel that is non-finite
+    or lower than the median of the unmasked pixels in a 5x5 window
+    centered on it is replaced, in place, by that median. The median of
+    all the unmasked pixels is used for masked pixels that have no
+    unmasked pixels in their window.
+
+    Masked pixels that are higher than the median (e.g., saturated
+    stars) are not changed. Lowering them would make their neighbors
+    look like cosmic rays.
+
+    ``mask`` must include ``nonfinite`` and the image must have unmasked
+    pixels.
+    """
+    unmasked = ~mask
+    filled = np.where(mask, np.median(data[unmasked]), data)
+    window = np.ones((5, 5), dtype=bool)
+    has_neighbors = mask & ndimage.binary_dilation(unmasked, window)
+    filled = _clean_masked_pixels(filled, has_neighbors, mask)
+
+    low = nonfinite | (data < filled)
+    data[low] = filled[low]
+    return data
 
 
 def _clean_masked_pixels(data, mask, bad_mask, *, size=5):
