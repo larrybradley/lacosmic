@@ -15,7 +15,9 @@ and is described in `van Dokkum 2001 (PASP 113, 1420)
 Preliminaries
 -------------
 
-Let’s start by making a synthetic image with cosmic rays::
+Let's start by making a synthetic image with cosmic rays. The functions
+in ``lacosmic.utils`` make simulated data for demonstration purposes.
+They are not part of the public API::
 
     >>> from lacosmic.utils import make_cosmic_rays, make_gaussian_sources
     >>> shape = (512, 512)
@@ -38,7 +40,7 @@ Let's visualize the image with cosmic rays:
     data2 = data + cr_img
 
     fig, ax = plt.subplots()
-    axim = ax.imshow(data2, norm=norm, origin='lower')
+    ax.imshow(data2, norm=norm, origin='lower')
     plt.tight_layout()
     plt.show()
 
@@ -52,9 +54,7 @@ adjusted to optimize the detection of cosmic rays. Please refer to
 the :func:`~lacosmic.remove_cosmics` API documentation for details on
 the available parameters. Here, we will input simple values for the
 ``contrast``, ``cr_threshold``, and ``neighbor_threshold`` along with an
-``error`` array:
-
-.. doctest-skip::
+``error`` array::
 
     >>> from lacosmic import remove_cosmics
     >>> clean_img, cr_mask = remove_cosmics(data2, 1, 5, 5, error=error)
@@ -63,7 +63,7 @@ the available parameters. Here, we will input simple values for the
 ``cr_mask`` is a boolean mask indicating the locations of the detected
 cosmic rays.
 
-Now let’s visualize the results:
+Now let's visualize the results:
 
 .. plot::
 
@@ -88,13 +88,13 @@ Now let’s visualize the results:
     # Plotting
     fig, ax = plt.subplots(nrows=2, ncols=2, figsize=(10, 10))
     ax = ax.ravel()
-    ax[0].imshow(data, norm=norm)
+    ax[0].imshow(data, norm=norm, origin='lower')
     ax[0].set_title('Synthetic Data')
-    ax[1].imshow(data2, norm=norm)
+    ax[1].imshow(data2, norm=norm, origin='lower')
     ax[1].set_title('Synthetic Data with Cosmic Rays')
-    ax[2].imshow(clean_img, norm=norm)
+    ax[2].imshow(clean_img, norm=norm, origin='lower')
     ax[2].set_title('CR-cleaned Data')
-    ax[3].imshow(cr_mask)
+    ax[3].imshow(cr_mask, origin='lower')
     ax[3].set_title('Cosmic Ray mask')
 
     plt.tight_layout()

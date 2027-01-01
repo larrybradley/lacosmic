@@ -74,11 +74,6 @@ include-package-data = false
 [tool.setuptools.packages.find]
 namespaces = false
 
-[tool.setuptools.package-data]
-'lacosmic' = [
-    'data/*',
-]
-
 [tool.pytest]
 minversion = '9.0'
 testpaths = [

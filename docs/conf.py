@@ -153,8 +153,6 @@ nitpick_ignore = []
 # py:class astropy.io.votable.tree.Element
 # py:class astropy.io.votable.tree.SimpleElement
 # py:class astropy.io.votable.tree.SimpleElementWithContent
-#
-# Uncomment the following lines to enable the exceptions:
 nitpick_filename = 'nitpick-exceptions.txt'
 if os.path.isfile(nitpick_filename):
     with open(nitpick_filename) as fh:
