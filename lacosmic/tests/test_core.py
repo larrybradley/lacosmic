@@ -174,6 +174,20 @@ class TestRemoveCosmics:
             lambda: remove_cosmics(data, 2, 5, 3, error=error))
         assert_allclose(peak_many / peak_single, 1.0, atol=0.5)
 
+    def test_peak_memory(self):
+        """
+        Test that the peak memory is a modest multiple of the image
+        size.
+        """
+        rng = np.random.default_rng(0)
+        data = rng.normal(100, 5, (256, 256))
+        data[128, 128] = 1000.0
+        error = np.full(data.shape, 5.0)
+        peak = peak_memory(
+            lambda: remove_cosmics(data, 2, 5, 3, error=error))
+        max_ratio = 16
+        assert_array_equal(peak < max_ratio * data.nbytes, [True])
+
     def test_no_log_output(self, scene):
         """
         Test that remove_cosmics does not emit log messages at the
@@ -561,6 +575,15 @@ class TestInputValidation:
         match = f'{name} must have the same shape as data'
         with pytest.raises(ValueError, match=match):
             remove_cosmics(data, 1, 40, 50, **kwargs)
+
+    def test_border_mode_invalid(self, scene):
+        """
+        Test that an invalid border mode raises an error.
+        """
+        data, error, _ = scene
+        match = 'border_mode must be one of'
+        with pytest.raises(ValueError, match=match):
+            remove_cosmics(data, 1, 40, 50, error=error, border_mode='edge')
 
     @pytest.mark.parametrize('value', [0.0, -1.0])
     def test_error_not_positive(self, scene, value):

@@ -8,7 +8,6 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 from astropy import log
-from astropy.nddata import block_reduce, block_replicate
 from astropy.units import Quantity
 from astropy.utils.decorators import deprecated, future_keyword_only
 from astropy.utils.masked import Masked
@@ -22,6 +21,11 @@ _OPTIONAL_ARGS = ['error', 'mask', 'background', 'effective_gain',
 
 # The number of pixels that are cleaned at a time
 _CLEAN_CHUNK_SIZE = 4096
+
+# The numpy.pad mode that gives the neighbors of the edge pixels in the
+# Laplacian for each border mode
+_LAPLACIAN_PAD_MODES = {'reflect': 'edge', 'constant': 'constant',
+                        'nearest': 'edge', 'mirror': 'edge', 'wrap': 'wrap'}
 
 
 @deprecated(since='1.4', message=('The lacosmic function is deprecated and '
@@ -182,10 +186,9 @@ def remove_cosmics(data, contrast, cr_threshold, neighbor_threshold,
      unit) = _strip_units(data, error, background, effective_gain, readnoise)
     _validate_inputs(data, mask, background)
     _validate_noise_inputs(error, effective_gain, readnoise, data.shape)
-    _validate_n_threads(n_threads)
+    _validate_options(border_mode, n_threads)
 
     block_size = 2
-    kernel = np.array([[0.0, -1.0, 0.0], [-1.0, 4.0, -1.0], [0.0, -1.0, 0.0]])
     selem = np.ones((3, 3), dtype=bool)
 
     nonfinite = ~np.isfinite(data)
@@ -205,13 +208,7 @@ def remove_cosmics(data, contrast, cr_threshold, neighbor_threshold,
 
     ncosmics_tot = 0
     for iteration in range(maxiter):
-        # The subsampled image is convolved, clipped, and then averaged
-        # back to the original size, as in "lacos_im.cl"
-        sampled_img = block_replicate(clean_data, block_size,
-                                      conserve_sum=False)
-        convolved_img = ndimage.convolve(sampled_img, kernel,
-                                         mode=border_mode).clip(min=0.0)
-        laplacian_img = block_reduce(convolved_img, block_size, func=np.mean)
+        laplacian_img = _laplacian(clean_data, border_mode)
 
         if error is None:
             med5_img = _median_filter(clean_data, 5, border_mode,
@@ -378,10 +375,15 @@ def _validate_noise_inputs(error, effective_gain, readnoise, shape):
         raise ValueError(msg)
 
 
-def _validate_n_threads(n_threads):
+def _validate_options(border_mode, n_threads):
     """
-    Validate that the number of threads is a positive integer.
+    Validate the border mode and the number of threads.
     """
+    if border_mode not in _LAPLACIAN_PAD_MODES:
+        msg = ('border_mode must be one of '
+               f'{", ".join(map(repr, _LAPLACIAN_PAD_MODES))}')
+        raise ValueError(msg)
+
     if (isinstance(n_threads, bool)
             or not isinstance(n_threads, (int, np.integer))):
         msg = 'n_threads must be an integer'
@@ -389,6 +391,35 @@ def _validate_n_threads(n_threads):
     if n_threads < 1:
         msg = 'n_threads must be a positive integer'
         raise ValueError(msg)
+
+
+def _laplacian(data, border_mode):
+    """
+    Compute the Laplacian of an image with its negative values set to
+    zero.
+
+    "lacos_im.cl" subsamples the image by a factor of two, convolves it
+    with a Laplacian kernel, sets the negative values to zero, and
+    block averages the result back to the original size. In the
+    subsampled image, two of the four neighbors of a subpixel are in
+    the same pixel. Its convolved value is therefore twice the pixel
+    value minus the values of one vertical and one horizontal
+    neighboring pixel. The same result is computed here from the four
+    neighbors of each pixel, without making the subsampled image.
+    """
+    padded = np.pad(data, 1, mode=_LAPLACIAN_PAD_MODES[border_mode])
+    twice = 2.0 * data
+    upper = twice - padded[:-2, 1:-1]
+    lower = twice - padded[2:, 1:-1]
+    left = padded[1:-1, :-2]
+    right = padded[1:-1, 2:]
+
+    laplacian = np.maximum(upper - left, 0.0)
+    laplacian += np.maximum(upper - right, 0.0)
+    laplacian += np.maximum(lower - left, 0.0)
+    laplacian += np.maximum(lower - right, 0.0)
+    laplacian *= 0.25
+    return laplacian
 
 
 def _median_filter(data, size, border_mode, n_threads):

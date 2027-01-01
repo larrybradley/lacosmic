@@ -15,6 +15,10 @@ General
 - Cleaning the cosmic-ray pixels in ``remove_cosmics`` is now
   significantly faster for images with many cosmic rays.
 
+- The peak memory used by ``remove_cosmics`` is reduced by about 40%.
+  The Laplacian image is now computed without making a subsampled
+  image.
+
 New Features
 ^^^^^^^^^^^^
 
@@ -84,6 +88,9 @@ API Changes
 
 - ``remove_cosmics`` now raises a ``ValueError`` if ``error`` or
   ``effective_gain`` has values that are not positive.
+
+- ``remove_cosmics`` now raises a ``ValueError`` instead of a
+  ``RuntimeError`` for an invalid ``border_mode``.
 
 - Non-finite values (NaN or inf) in the ``remove_cosmics`` ``data``
   array are now treated as masked.
