@@ -3,124 +3,365 @@
 Tests for the core module.
 """
 
+import astropy.units as u
 import numpy as np
 import pytest
+from astropy import log
 from astropy.utils.exceptions import AstropyDeprecationWarning
-from numpy.testing import assert_allclose, assert_array_equal
+from numpy.testing import assert_allclose, assert_array_equal, assert_equal
 
 import lacosmic as lacosmic_package
 from lacosmic import lacosmic, remove_cosmics
 
-size = 25
-npts = 20
-rng = np.random.default_rng(12345)
-IMG = rng.standard_normal((size, size))
-x = rng.integers(0, size - 1, npts)
-y = rng.integers(0, size - 1, npts)
-ERROR = np.ones(IMG.shape) * 0.1
-CR = np.zeros(IMG.shape)
-CR[y, x] = 10.
-CR_IMG = IMG + CR
-MASK_REF = CR.astype(bool)
+
+@pytest.fixture
+def scene():
+    """
+    Make a noise image with single-pixel cosmic rays.
+
+    Returns the image, its error array, and the true cosmic-ray mask.
+    """
+    size = 25
+    npts = 20
+    rng = np.random.default_rng(12345)
+    img = rng.standard_normal((size, size))
+    xpos = rng.integers(0, size - 1, npts)
+    ypos = rng.integers(0, size - 1, npts)
+    crmask = np.zeros(img.shape, dtype=bool)
+    crmask[ypos, xpos] = True
+    data = img + 10.0 * crmask
+    error = np.full(img.shape, 0.1)
+    return data, error, crmask
+
+
+def assert_cleaned(clean, data, crmask):
+    """
+    Assert that only the cosmic-ray pixels were replaced, and that they
+    were replaced by values consistent with the unit-variance noise.
+    """
+    assert_array_equal(clean[~crmask], data[~crmask])
+    assert_allclose(clean[crmask], 0.0, atol=1.0)
 
 
 class TestRemoveCosmics:
     """
-    Tests for remove_cosmics.
+    Tests for the remove_cosmics results.
     """
 
-    def test_remove_cosmics(self):
+    def test_remove_cosmics(self, scene):
         """
         Test basic remove_cosmics.
         """
-        crclean_img, crmask_img = remove_cosmics(CR_IMG, 1, 40, 50,
-                                                 error=ERROR)
-        assert_allclose(crclean_img, IMG, atol=2.)
-        assert_array_equal(crmask_img, MASK_REF)
+        data, error, crmask_ref = scene
+        data_orig = data.copy()
+        clean, crmask = remove_cosmics(data, 1, 40, 50, error=error)
+        assert_array_equal(crmask, crmask_ref)
+        assert_cleaned(clean, data, crmask_ref)
+        assert_array_equal(data, data_orig)
 
-    def test_background_scalar(self):
+    @pytest.mark.parametrize('maxiter', [1, 4])
+    def test_background_scalar(self, scene, maxiter):
         """
-        Test remove_cosmics with a background scalar.
+        Test remove_cosmics with a scalar background.
         """
-        crclean_img, crmask_img = remove_cosmics(CR_IMG, 1, 40, 50,
-                                                 error=ERROR, background=10)
-        assert_allclose(crclean_img, IMG, atol=2.)
-        assert_array_equal(crmask_img, MASK_REF)
+        data, error, crmask_ref = scene
+        clean, crmask = remove_cosmics(data, 1, 40, 50, error=error,
+                                       background=10, maxiter=maxiter)
+        assert_array_equal(crmask, crmask_ref)
+        assert_cleaned(clean, data, crmask_ref)
 
-    def test_background_maxiter(self):
-        """
-        Test remove_cosmics with a background scalar.
-        """
-        crclean_img, crmask_img = remove_cosmics(CR_IMG, 1, 40, 50,
-                                                 error=ERROR, background=10,
-                                                 maxiter=1)
-        assert_allclose(crclean_img, IMG, atol=2.)
-        assert_array_equal(crmask_img, MASK_REF)
-
-    def test_background_image(self):
+    def test_background_image(self, scene):
         """
         Test remove_cosmics with a 2D background image.
         """
-        bkgrd_img = np.ones(IMG.shape) * 10.
-        crclean_img, crmask_img = remove_cosmics(CR_IMG, 1, 40, 50,
-                                                 error=ERROR,
-                                                 background=bkgrd_img)
-        assert_allclose(crclean_img, IMG, atol=2.)
-        assert_array_equal(crmask_img, MASK_REF)
+        data, error, crmask_ref = scene
+        background = np.full(data.shape, 10.0)
+        clean, crmask = remove_cosmics(data, 1, 40, 50, error=error,
+                                       background=background)
+        assert_array_equal(crmask, crmask_ref)
+        assert_cleaned(clean, data, crmask_ref)
 
-    def test_mask_image(self):
+    def test_background_float32(self):
         """
-        Test remove_cosmics with an input mask image.
+        Test that a large background does not change the unflagged
+        pixels of a float32 image.
         """
-        mask = MASK_REF.copy()
-        mask[0:10, 0:10] = False
-        mask_ref2 = np.logical_and(MASK_REF, ~mask)
-        crclean_img, crmask_img = remove_cosmics(CR_IMG, 1, 40, 50,
-                                                 error=ERROR, mask=mask)
-        assert_allclose(crclean_img * mask_ref2, IMG * mask_ref2, atol=2.)
-        assert_array_equal(crmask_img, mask_ref2)
+        rng = np.random.default_rng(0)
+        data = rng.normal(0, 0.01, (32, 32)).astype(np.float32)
+        error = np.full(data.shape, 0.01, dtype=np.float32)
+        clean, crmask = remove_cosmics(data, 2, 5, 3, error=error,
+                                       background=1000.0)
+        assert_equal(np.count_nonzero(crmask), 0)
+        assert_equal(clean.dtype, np.float32)
+        assert_array_equal(clean, data)
+
+    def test_noise_model(self, scene):
+        """
+        Test remove_cosmics with a scalar and a 2D effective gain.
+        """
+        data, _, crmask_ref = scene
+        gain = np.full(data.shape, 4.0)
+        result1 = remove_cosmics(data, 1, 5, 5, background=5,
+                                 effective_gain=4.0, readnoise=0.5)
+        result2 = remove_cosmics(data, 1, 5, 5, background=5,
+                                 effective_gain=gain, readnoise=0.5)
+        assert_array_equal(result1[1], crmask_ref)
+        assert_array_equal(result1[0], result2[0])
+        assert_array_equal(result1[1], result2[1])
+
+    @pytest.mark.parametrize('border_mode', ['reflect', 'constant',
+                                             'nearest', 'mirror', 'wrap'])
+    def test_border_mode(self, scene, border_mode):
+        """
+        Test remove_cosmics with each border mode.
+        """
+        data, error, crmask_ref = scene
+        _, crmask = remove_cosmics(data, 1, 40, 50, error=error,
+                                   border_mode=border_mode)
+        assert_array_equal(crmask, crmask_ref)
 
     def test_large_cosmics(self):
         """
         Test remove_cosmics cleaning with large cosmic rays.
         """
-        test_img = np.ones((7, 7))
-        test_img[1:6, 1:6] = 100.
-        mask_ref2 = np.zeros((7, 7), dtype=bool)
-        mask_ref2[1:6, 1:6] = True
-        _, crmask_img = remove_cosmics(test_img, 3, 2, 2, effective_gain=1,
+        data = np.ones((7, 7))
+        data[1:6, 1:6] = 100.0
+        crmask_ref = np.zeros((7, 7), dtype=bool)
+        crmask_ref[1:6, 1:6] = True
+        clean, crmask = remove_cosmics(data, 3, 2, 2, effective_gain=1,
                                        readnoise=0)
-        assert_array_equal(crmask_img, mask_ref2)
+        assert_array_equal(crmask, crmask_ref)
+        assert_array_equal(clean, np.ones((7, 7)))
 
-    def test_error_image_size(self):
+    def test_no_log_output(self, scene):
         """
-        Test if AssertionError raises if shape of error doesn't match
-        image.
+        Test that remove_cosmics does not emit log messages at the
+        default log level.
         """
-        error = np.zeros((7, 7))
-        match = 'error must have the same shape as data'
+        data, error, _ = scene
+        with log.log_to_list() as log_list:
+            remove_cosmics(data, 1, 40, 50, error=error)
+        assert_equal(len(log_list), 0)
+
+
+class TestMask:
+    """
+    Tests for the remove_cosmics mask handling.
+    """
+
+    def test_mask(self, scene):
+        """
+        Test that masked cosmic rays are neither flagged nor cleaned.
+        """
+        data, error, crmask_ref = scene
+        mask = crmask_ref.copy()
+        mask[0:10, 0:10] = False
+        expected = crmask_ref & ~mask
+        clean, crmask = remove_cosmics(data, 1, 40, 50, error=error,
+                                       mask=mask)
+        assert_array_equal(crmask, expected)
+        assert_cleaned(clean, data, expected)
+
+    def test_masked_neighbor(self):
+        """
+        Test that a masked pixel next to a cosmic ray is neither flagged
+        nor cleaned.
+        """
+        rng = np.random.default_rng(0)
+        data = rng.normal(100, 3, (21, 21))
+        data[10, 10] = 2000.0  # cosmic ray
+        data[10, 11] = 5000.0  # masked pixel
+        mask = np.zeros(data.shape, dtype=bool)
+        mask[10, 11] = True
+        error = np.full(data.shape, 3.0)
+        clean, crmask = remove_cosmics(data, 2, 5, 3, error=error, mask=mask)
+        assert_array_equal(crmask[10, 10:12], [True, False])
+        assert_equal(clean[10, 11], data[10, 11])
+        assert_allclose(clean[10, 10], 100.0, atol=10.0)
+
+    @pytest.mark.parametrize('value', [np.nan, np.inf, -np.inf])
+    def test_nonfinite_data(self, value):
+        """
+        Test that a non-finite pixel is treated as masked and does not
+        hide a neighboring cosmic ray.
+        """
+        rng = np.random.default_rng(1)
+        data = rng.normal(100, 3, (40, 40))
+        data[20, 20] = value
+        data[20, 21] = 900.0  # cosmic ray next to the non-finite pixel
+        data[30, 30] = 900.0
+        error = np.full(data.shape, 3.0)
+        clean, crmask = remove_cosmics(data, 2, 5, 3, error=error)
+        assert_array_equal(crmask[20, 20:22], [False, True])
+        assert_array_equal(crmask[30, 30], [True])
+        assert_array_equal(clean[~crmask], data[~crmask])
+        assert_equal(np.count_nonzero(~np.isfinite(clean[crmask])), 0)
+
+    def test_no_unmasked_pixels(self):
+        """
+        Test that a cosmic ray is flagged, but left unchanged, if there
+        are no unmasked pixels to clean it with.
+        """
+        data = np.ones((9, 9))
+        data[4, 4] = 1.0e4
+        mask = np.ones(data.shape, dtype=bool)
+        mask[4, 4] = False
+        clean, crmask = remove_cosmics(data, 1, 2, 2, error=np.ones((9, 9)),
+                                       mask=mask)
+        assert_array_equal(crmask, ~mask)
+        assert_array_equal(clean, data)
+
+    @pytest.mark.parametrize('value', [1.0, np.nan, np.inf])
+    def test_all_masked(self, value):
+        """
+        Test that an image is returned unchanged if all of its pixels
+        are masked or non-finite.
+        """
+        data = np.full((9, 9), value)
+        mask = np.isfinite(data)
+        clean, crmask = remove_cosmics(data, 1, 2, 2, error=np.ones((9, 9)),
+                                       mask=mask)
+        assert_equal(np.count_nonzero(crmask), 0)
+        assert_array_equal(clean, data)
+
+
+class TestInputValidation:
+    """
+    Tests for the remove_cosmics input validation.
+    """
+
+    @pytest.mark.parametrize('dtype', [np.int32, np.uint16, bool])
+    def test_data_dtype(self, scene, dtype):
+        """
+        Test that non-floating-point data raises an error.
+        """
+        data, error, _ = scene
+        match = 'data must have a floating-point dtype'
+        with pytest.raises(TypeError, match=match):
+            remove_cosmics(data.astype(dtype), 1, 40, 50, error=error)
+
+    @pytest.mark.parametrize('name', ['data', 'error', 'mask', 'background',
+                                      'effective_gain'])
+    @pytest.mark.parametrize('kind', ['list', 'masked', 'quantity'])
+    def test_not_ndarray(self, scene, name, kind):
+        """
+        Test that inputs that are not plain arrays raise an error.
+        """
+        data, error, crmask = scene
+        kwargs = {'data': data, 'error': error, 'mask': crmask,
+                  'background': np.zeros(data.shape),
+                  'effective_gain': np.ones(data.shape)}
+        value = kwargs[name]
+        if kind == 'list':
+            kwargs[name] = value.tolist()
+        elif kind == 'masked':
+            kwargs[name] = np.ma.MaskedArray(value)
+        else:
+            kwargs[name] = value * u.adu
+        if name == 'effective_gain':
+            kwargs['error'] = None
+            kwargs['readnoise'] = 1.0
+
+        match = f'{name} must be a numpy.ndarray'
+        with pytest.raises(TypeError, match=match):
+            remove_cosmics(kwargs.pop('data'), 1, 40, 50, **kwargs)
+
+    def test_error_scalar(self, scene):
+        """
+        Test that a scalar error raises an error.
+        """
+        data, _, _ = scene
+        match = 'error must be a numpy.ndarray'
+        with pytest.raises(TypeError, match=match):
+            remove_cosmics(data, 1, 40, 50, error=0.1)
+
+    def test_mask_dtype(self, scene):
+        """
+        Test that a mask that is not boolean raises an error.
+        """
+        data, error, crmask = scene
+        match = 'mask must have a boolean dtype'
+        with pytest.raises(TypeError, match=match):
+            remove_cosmics(data, 1, 40, 50, error=error,
+                           mask=crmask.astype(int))
+
+    @pytest.mark.parametrize('shape', [(25,), (2, 25, 25)])
+    def test_data_ndim(self, shape):
+        """
+        Test that data that is not 2D raises an error.
+        """
+        match = 'data must be a 2D array'
         with pytest.raises(ValueError, match=match):
-            remove_cosmics(CR_IMG, 3, 2, 2, effective_gain=1, readnoise=0,
-                           error=error)
+            remove_cosmics(np.ones(shape), 1, 40, 50, error=np.ones(shape))
 
-    def test_error_inputs(self):
+    @pytest.mark.parametrize('name', ['error', 'mask', 'background',
+                                      'effective_gain'])
+    @pytest.mark.parametrize('shape', [(25,), (7, 7)])
+    def test_shape(self, scene, name, shape):
+        """
+        Test that an array whose shape differs from the data raises an
+        error, including a shape that broadcasts to the data shape.
+        """
+        data, error, _ = scene
+        kwargs = {'error': error, 'readnoise': 1.0}
+        if name == 'effective_gain':
+            kwargs['error'] = None
+        kwargs[name] = np.ones(shape, dtype=bool if name == 'mask' else float)
+        match = f'{name} must have the same shape as data'
+        with pytest.raises(ValueError, match=match):
+            remove_cosmics(data, 1, 40, 50, **kwargs)
+
+    @pytest.mark.parametrize('value', [0.0, -1.0])
+    def test_error_not_positive(self, scene, value):
+        """
+        Test that an error array with non-positive values raises an
+        error.
+        """
+        data, error, _ = scene
+        error[3, 4] = value
+        match = 'error must be positive'
+        with pytest.raises(ValueError, match=match):
+            remove_cosmics(data, 1, 40, 50, error=error)
+
+    @pytest.mark.parametrize('value', [0.0, -1.0])
+    @pytest.mark.parametrize('as_array', [False, True])
+    def test_gain_not_positive(self, scene, value, as_array):
+        """
+        Test that a non-positive effective gain raises an error.
+        """
+        data, _, _ = scene
+        gain = value
+        if as_array:
+            gain = np.ones(data.shape)
+            gain[3, 4] = value
+        match = 'effective_gain must be positive'
+        with pytest.raises(ValueError, match=match):
+            remove_cosmics(data, 1, 40, 50, effective_gain=gain, readnoise=1)
+
+    @pytest.mark.parametrize('kwargs', [{'effective_gain': 1},
+                                        {'readnoise': 0}])
+    @pytest.mark.parametrize('maxiter', [0, 4])
+    def test_missing_noise_inputs(self, scene, kwargs, maxiter):
+        """
+        Test that an error is raised if the error array and either
+        effective_gain or readnoise are not input.
+        """
+        data, _, _ = scene
         match = 'effective_gain and readnoise must be input if error is not'
         with pytest.raises(ValueError, match=match):
-            remove_cosmics(CR_IMG, 3, 2, 2, effective_gain=1, error=None)
-
-        with pytest.raises(ValueError, match=match):
-            remove_cosmics(CR_IMG, 3, 2, 2, readnoise=0, error=None)
+            remove_cosmics(data, 3, 2, 2, maxiter=maxiter, **kwargs)
 
 
-def test_lacosmic_deprecated():
+def test_lacosmic_deprecated(scene):
     """
     Test that the deprecated lacosmic function warns and returns the
     same result as remove_cosmics.
     """
+    data, error, _ = scene
     match = 'The lacosmic function is deprecated'
     with pytest.warns(AstropyDeprecationWarning, match=match):
-        result = lacosmic(CR_IMG, 1, 40, 50, error=ERROR)
-    expected = remove_cosmics(CR_IMG, 1, 40, 50, error=ERROR)
+        result = lacosmic(data, 1, 40, 50, error=error)
+    expected = remove_cosmics(data, 1, 40, 50, error=error)
     assert_array_equal(result[0], expected[0])
     assert_array_equal(result[1], expected[1])
 

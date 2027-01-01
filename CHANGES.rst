@@ -12,6 +12,9 @@ General
 
 - The minimum required Astropy is now 7.1. [#94, #99]
 
+- Cleaning the cosmic-ray pixels in ``remove_cosmics`` is now
+  significantly faster for images with many cosmic rays.
+
 New Features
 ^^^^^^^^^^^^
 
@@ -21,8 +24,44 @@ Bug Fixes
 - The deprecated ``lacosmic`` function can again be imported from the
   package with ``from lacosmic import lacosmic``. [#96]
 
+- Fixed a bug in ``remove_cosmics`` where masked pixels next to a cosmic
+  ray could be identified as cosmic rays and cleaned.
+
+- Fixed a bug in ``remove_cosmics`` where a ``mask`` that did not have a
+  boolean dtype was silently ignored. Such a mask now raises a
+  ``TypeError``.
+
+- Fixed a bug in ``remove_cosmics`` where inputting ``background``
+  changed the values of pixels that were not identified as cosmic rays
+  because of round-off errors.
+
+- Fixed a bug in ``remove_cosmics`` where a cosmic ray next to a NaN
+  pixel was not identified.
+
+- Fixed a ``RecursionError`` in ``remove_cosmics`` when there were no
+  unmasked pixels to clean a cosmic ray with.
+
 API Changes
 ^^^^^^^^^^^
+
+- The ``remove_cosmics`` array inputs must now be ``numpy.ndarray``
+  objects. Lists, masked arrays, and ``Quantity`` objects raise a
+  ``TypeError``. The ``error``, ``mask``, ``background``, and
+  ``effective_gain`` arrays must have the same shape as ``data``, which
+  must be a 2D array.
+
+- The ``remove_cosmics`` ``data`` array must now have a floating-point
+  dtype. Integer images, which previously raised an unclear error or
+  gave incorrect results, now raise a ``TypeError``.
+
+- ``remove_cosmics`` now raises a ``ValueError`` if ``error`` or
+  ``effective_gain`` has values that are not positive.
+
+- Non-finite values (NaN or inf) in the ``remove_cosmics`` ``data``
+  array are now treated as masked.
+
+- ``remove_cosmics`` now logs its iteration messages at the debug level
+  instead of the info level.
 
 
 1.4.0 (2026-01-20)
