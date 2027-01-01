@@ -185,6 +185,65 @@ class TestRemoveCosmics:
         assert_equal(len(log_list), 0)
 
 
+class TestThreads:
+    """
+    Tests for the remove_cosmics n_threads keyword.
+    """
+
+    @pytest.mark.parametrize('border_mode', ['reflect', 'constant',
+                                             'nearest', 'mirror', 'wrap'])
+    @pytest.mark.parametrize('n_threads', [2, 3, 100])
+    def test_n_threads(self, scene, border_mode, n_threads):
+        """
+        Test that the results do not depend on the number of threads,
+        including when it is larger than the number of image rows.
+        """
+        data, error, _ = scene
+        # Bright cosmic rays on the image edges and corners
+        data[[0, 0, 12, 24, 24], [0, 12, 24, 5, 24]] += 30.0
+        expected = remove_cosmics(data, 1, 40, 50, error=error,
+                                  border_mode=border_mode)
+        result = remove_cosmics(data, 1, 40, 50, error=error,
+                                border_mode=border_mode, n_threads=n_threads)
+        assert_array_equal(result[0], expected[0])
+        assert_array_equal(result[1], expected[1])
+        assert_equal(np.count_nonzero(result[1][[0, 24, 24], [0, 5, 24]]), 3)
+
+    def test_n_threads_noise_model(self, scene):
+        """
+        Test n_threads with the noise model and float32 data.
+        """
+        data, _, crmask_ref = scene
+        data = data.astype(np.float32)
+        kwargs = {'background': 5, 'effective_gain': 4.0, 'readnoise': 0.5}
+        expected = remove_cosmics(data, 1, 5, 5, **kwargs)
+        result = remove_cosmics(data, 1, 5, 5, n_threads=4, **kwargs)
+        assert_equal(result[0].dtype, np.float32)
+        assert_array_equal(result[0], expected[0])
+        assert_array_equal(result[1], expected[1])
+        assert_array_equal(result[1], crmask_ref)
+
+    @pytest.mark.parametrize('n_threads', [0, -1])
+    def test_n_threads_not_positive(self, scene, n_threads):
+        """
+        Test that n_threads must be positive.
+        """
+        data, error, _ = scene
+        match = 'n_threads must be a positive integer'
+        with pytest.raises(ValueError, match=match):
+            remove_cosmics(data, 1, 40, 50, error=error, n_threads=n_threads)
+
+    @pytest.mark.parametrize('n_threads', [2.0, '2', None, True])
+    def test_n_threads_not_integer(self, scene, n_threads):
+        """
+        Test that n_threads must be an integer.
+        """
+        data, error, _ = scene
+        match = 'n_threads must be an integer'
+        with pytest.raises(TypeError, match=match):
+            remove_cosmics(data, 1, 40, 50, error=error, n_threads=n_threads)
+
+
 class TestMask:
     """
     Tests for the remove_cosmics mask handling.

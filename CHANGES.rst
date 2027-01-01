@@ -27,6 +27,10 @@ New Features
   Its masked values are combined with the ``mask`` input. The cleaned
   image is not a masked array.
 
+- Added an ``n_threads`` keyword to ``remove_cosmics`` to perform the
+  median filtering, which dominates the run time, with multiple
+  threads.
+
 Bug Fixes
 ^^^^^^^^^
 

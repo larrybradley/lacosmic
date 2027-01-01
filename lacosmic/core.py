@@ -4,6 +4,8 @@ Module to remove cosmic rays from an astronomical image using the
 L.A.Cosmic algorithm (van Dokkum 2001; PASP 113, 1420).
 """
 
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
 from astropy import log
 from astropy.nddata import block_reduce, block_replicate
@@ -48,7 +50,8 @@ def lacosmic(data, contrast, cr_threshold, neighbor_threshold,
 @future_keyword_only(_OPTIONAL_ARGS, since=['1.5'] * len(_OPTIONAL_ARGS))
 def remove_cosmics(data, contrast, cr_threshold, neighbor_threshold,
                    error=None, mask=None, background=None, effective_gain=None,
-                   readnoise=None, maxiter=4, border_mode='mirror'):
+                   readnoise=None, maxiter=4, border_mode='mirror', *,
+                   n_threads=1):
     r"""
     Remove cosmic rays from an astronomical image using the L.A.Cosmic
     algorithm.
@@ -155,6 +158,13 @@ def remove_cosmics(data, contrast, cr_threshold, neighbor_threshold,
         fill value is 0. The default is 'mirror', which matches the
         original L.A.Cosmic algorithm.
 
+    n_threads : int, optional
+        The number of threads to use for the median filtering, which
+        dominates the run time. The default is 1 (no multithreading).
+        When ``n_threads`` > 1, the image is divided into chunks along
+        the y-axis that are filtered concurrently. The results are
+        identical to the single-threaded computation.
+
     Returns
     -------
     cleaned_image : `~numpy.ndarray` or `~astropy.units.Quantity`
@@ -172,6 +182,7 @@ def remove_cosmics(data, contrast, cr_threshold, neighbor_threshold,
      unit) = _strip_units(data, error, background, effective_gain, readnoise)
     _validate_inputs(data, mask, background)
     _validate_noise_inputs(error, effective_gain, readnoise, data.shape)
+    _validate_n_threads(n_threads)
 
     block_size = 2
     kernel = np.array([[0.0, -1.0, 0.0], [-1.0, 4.0, -1.0], [0.0, -1.0, 0.0]])
@@ -203,8 +214,8 @@ def remove_cosmics(data, contrast, cr_threshold, neighbor_threshold,
         laplacian_img = block_reduce(convolved_img, block_size, func=np.mean)
 
         if error is None:
-            med5_img = ndimage.median_filter(clean_data, size=5,
-                                             mode=border_mode).clip(min=1.e-5)
+            med5_img = _median_filter(clean_data, 5, border_mode,
+                                      n_threads).clip(min=1.e-5)
             error_image = (np.sqrt(effective_gain * med5_img + readnoise ** 2)
                            / effective_gain)
         else:
@@ -212,11 +223,11 @@ def remove_cosmics(data, contrast, cr_threshold, neighbor_threshold,
 
         snr_img = laplacian_img / (block_size * error_image)
         # this is used to remove extended structures (larger than ~5x5)
-        snr_img -= ndimage.median_filter(snr_img, size=5, mode=border_mode)
+        snr_img -= _median_filter(snr_img, 5, border_mode, n_threads)
 
         # used to remove compact bright objects
-        med3_img = ndimage.median_filter(clean_data, size=3, mode=border_mode)
-        med7_img = ndimage.median_filter(med3_img, size=7, mode=border_mode)
+        med3_img = _median_filter(clean_data, 3, border_mode, n_threads)
+        med7_img = _median_filter(med3_img, 7, border_mode, n_threads)
         finestruct_img = ((med3_img - med7_img) / error_image).clip(min=0.01)
 
         cr_mask1 = (snr_img > cr_threshold) & unmasked
@@ -365,6 +376,58 @@ def _validate_noise_inputs(error, effective_gain, readnoise, shape):
     if np.any(effective_gain <= 0):
         msg = 'effective_gain must be positive'
         raise ValueError(msg)
+
+
+def _validate_n_threads(n_threads):
+    """
+    Validate that the number of threads is a positive integer.
+    """
+    if (isinstance(n_threads, bool)
+            or not isinstance(n_threads, (int, np.integer))):
+        msg = 'n_threads must be an integer'
+        raise TypeError(msg)
+    if n_threads < 1:
+        msg = 'n_threads must be a positive integer'
+        raise ValueError(msg)
+
+
+def _median_filter(data, size, border_mode, n_threads):
+    """
+    Median filter an image with a square window, using multiple threads.
+
+    The image is divided into strips along the y-axis that are filtered
+    concurrently. `scipy.ndimage.median_filter` releases the global
+    interpreter lock (GIL). Each strip is filtered together with the
+    rows next to it that its windows overlap, so the result is
+    identical to filtering the whole image.
+    """
+    ny = data.shape[0]
+    n_strips = min(n_threads, ny)
+    if n_strips == 1:
+        return ndimage.median_filter(data, size=size, mode=border_mode)
+
+    half = size // 2
+    edges = np.linspace(0, ny, n_strips + 1).astype(int)
+    result = np.empty_like(data)
+
+    def filter_strip(index):
+        start, stop = edges[index], edges[index + 1]
+        if border_mode == 'wrap':
+            # The rows beyond the top and bottom image edges come from
+            # the opposite edge of the image
+            n_above = half
+            strip = data[np.arange(start - half, stop + half) % ny]
+        else:
+            # The border mode is applied by the filter to the strips at
+            # the top and bottom image edges
+            n_above = min(start, half)
+            strip = data[start - n_above:stop + half]
+        filtered = ndimage.median_filter(strip, size=size, mode=border_mode)
+        result[start:stop] = filtered[n_above:n_above + stop - start]
+
+    with ThreadPoolExecutor(n_strips) as executor:
+        list(executor.map(filter_strip, range(n_strips)))
+    return result
 
 
 def _fill_masked_pixels(data, mask, nonfinite):
