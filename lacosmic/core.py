@@ -8,11 +8,14 @@ import numpy as np
 from astropy import log
 from astropy.nddata import block_reduce, block_replicate
 from astropy.units import Quantity
-from astropy.utils.decorators import deprecated
+from astropy.utils.decorators import deprecated, future_keyword_only
 from numpy.lib.stride_tricks import sliding_window_view
 from scipy import ndimage
 
 __all__ = ['remove_cosmics']
+
+_OPTIONAL_ARGS = ['error', 'mask', 'background', 'effective_gain',
+                  'readnoise', 'maxiter', 'border_mode']
 
 
 @deprecated(since='1.4', message=('The lacosmic function is deprecated and '
@@ -38,6 +41,7 @@ def lacosmic(data, contrast, cr_threshold, neighbor_threshold,
                           border_mode=border_mode)
 
 
+@future_keyword_only(_OPTIONAL_ARGS, since=['1.5'] * len(_OPTIONAL_ARGS))
 def remove_cosmics(data, contrast, cr_threshold, neighbor_threshold,
                    error=None, mask=None, background=None, effective_gain=None,
                    readnoise=None, maxiter=4, border_mode='mirror'):
@@ -52,9 +56,12 @@ def remove_cosmics(data, contrast, cr_threshold, neighbor_threshold,
 
     Parameters
     ----------
-    data : 2D `~numpy.ndarray`
+    data : 2D `~numpy.ndarray` or `~astropy.units.Quantity`
         The 2D array of the image. It must have a floating-point dtype.
-        Non-finite values (NaN or inf) are treated as masked.
+        Non-finite values (NaN or inf) are treated as masked. If
+        ``data`` is a `~astropy.units.Quantity`, then ``error``,
+        ``background``, ``effective_gain``, and ``readnoise`` must
+        also be `~astropy.units.Quantity` objects if they are used.
 
     contrast : float
         Contrast threshold between the Laplacian image and the
@@ -79,13 +86,15 @@ def remove_cosmics(data, contrast, cr_threshold, neighbor_threshold,
         cosmic rays. This threshold is typically lower than
         ``cr_threshold``.
 
-    error : 2D `~numpy.ndarray`, optional
+    error : 2D `~numpy.ndarray` or `~astropy.units.Quantity`, optional
         The 1-sigma errors of the input ``data``.  If ``error`` is not
         input, then ``effective_gain`` and ``readnoise`` will be used to
         construct an approximate model of the ``error``.  If ``error``
         is input, it will override the ``effective_gain`` and
         ``readnoise`` parameters.  ``error`` must have the same shape as
-        ``data`` and its values must be positive.
+        ``data`` and its values must be positive.  If ``error`` is a
+        `~astropy.units.Quantity`, then its units must be convertible to
+        the units of ``data``.
 
     mask : 2D bool `~numpy.ndarray`, optional
         A boolean mask, with the same shape as ``data``, where a `True`
@@ -96,14 +105,16 @@ def remove_cosmics(data, contrast, cr_threshold, neighbor_threshold,
         pixels are less likely to be identified. It is highly
         recommended that saturated stars be included in ``mask``.
 
-    background : float or 2D `~numpy.ndarray`, optional
+    background : float, 2D array, or `~astropy.units.Quantity`, optional
         The background level previously subtracted from the input
         ``data``.  ``background`` may either be a scalar value or a 2D
         image with the same shape as the input ``data``.  If the input
         ``data`` has not been background subtracted, then set
-        ``background=None`` (default).
+        ``background=None`` (default).  If ``background`` is a
+        `~astropy.units.Quantity`, then its units must be convertible to
+        the units of ``data``.
 
-    effective_gain : float or 2D `~numpy.ndarray`, optional
+    effective_gain : float, 2D array, or `~astropy.units.Quantity`, optional
         Ratio of counts (e.g., electrons or photons) to the units of
         ``data``.  For example, if your input ``data`` are in units of
         ADU, then ``effective_gain`` should represent electrons/ADU.  If
@@ -111,9 +122,12 @@ def remove_cosmics(data, contrast, cr_threshold, neighbor_threshold,
         ``effective_gain`` should be the exposure time (or an exposure
         time map).  ``effective_gain`` must be positive.
         ``effective_gain`` and ``readnoise`` must be specified if
-        ``error`` is not input.
+        ``error`` is not input.  If ``effective_gain`` is a
+        `~astropy.units.Quantity`, then its units must be convertible to
+        the units of ``readnoise`` divided by the units of ``data``
+        (e.g., electron/adu).
 
-    readnoise : float, optional
+    readnoise : float or `~astropy.units.Quantity`, optional
         The read noise (in electrons) in the input ``data``.
         ``effective_gain`` and ``readnoise`` must be specified if
         ``error`` is not input.
@@ -136,14 +150,18 @@ def remove_cosmics(data, contrast, cr_threshold, neighbor_threshold,
 
     Returns
     -------
-    cleaned_image : `~numpy.ndarray`
+    cleaned_image : `~numpy.ndarray` or `~astropy.units.Quantity`
         The cosmic-ray cleaned image. Only the pixels identified as
-        cosmic rays differ from the input ``data``.
+        cosmic rays differ from the input ``data``. It is a
+        `~astropy.units.Quantity` with the units of ``data`` if the
+        inputs have units.
 
     crmask : `~numpy.ndarray` (bool)
         A mask image of the identified cosmic rays.  Cosmic-ray pixels
         have a value of `True`.
     """
+    (data, error, background, effective_gain, readnoise,
+     unit) = _strip_units(data, error, background, effective_gain, readnoise)
     _validate_inputs(data, mask, background)
     _validate_noise_inputs(error, effective_gain, readnoise, data.shape)
 
@@ -155,11 +173,11 @@ def remove_cosmics(data, contrast, cr_threshold, neighbor_threshold,
     mask = nonfinite if mask is None else (mask | nonfinite)
     unmasked = ~mask
     final_crmask = np.zeros(data.shape, dtype=bool)
-    if not unmasked.any():
-        return np.array(data), final_crmask
-
     clean_data = np.array(data)
-    if mask.any():
+    if not unmasked.any():
+        # No cosmic rays can be identified
+        maxiter = 0
+    elif mask.any():
         clean_data = _fill_masked_pixels(clean_data, mask, nonfinite)
     if background is not None:
         clean_data += background
@@ -220,7 +238,47 @@ def remove_cosmics(data, contrast, cr_threshold, neighbor_threshold,
 
     # Only the cosmic-ray pixels are taken from the working image, so
     # that all other pixels are returned exactly as they were input
-    return np.where(final_crmask, clean_data, data), final_crmask
+    clean_data = np.where(final_crmask, clean_data, data)
+    if unit is not None:
+        clean_data = clean_data << unit
+    return clean_data, final_crmask
+
+
+def _strip_units(data, error, background, effective_gain, readnoise):
+    """
+    Remove the units from the inputs to `remove_cosmics`.
+
+    The inputs that define the image and its noise must either all be
+    `~astropy.units.Quantity` objects or all be without units. The
+    ``error`` and ``background`` are converted to the units of ``data``.
+    The ``effective_gain`` is converted to the units of ``readnoise``
+    divided by the units of ``data``.
+
+    Returns the inputs without units, followed by the units of ``data``
+    (`None` if the inputs do not have units).
+    """
+    inputs = {'data': data, 'error': error, 'background': background}
+    if error is None:
+        inputs |= {'effective_gain': effective_gain, 'readnoise': readnoise}
+    inputs = {name: value for name, value in inputs.items()
+              if value is not None}
+    has_units = [isinstance(value, Quantity) for value in inputs.values()]
+    if not any(has_units):
+        return data, error, background, effective_gain, readnoise, None
+    if not all(has_units):
+        msg = (f'If any of {", ".join(inputs)} is a Quantity, then they '
+               'must all be Quantity objects')
+        raise ValueError(msg)
+
+    unit = data.unit
+    if error is not None:
+        error = error.to_value(unit)
+    elif effective_gain is not None and readnoise is not None:
+        effective_gain = effective_gain.to_value(readnoise.unit / unit)
+        readnoise = readnoise.value
+    if background is not None:
+        background = background.to_value(unit)
+    return data.value, error, background, effective_gain, readnoise, unit
 
 
 def _validate_array(value, name, shape=None):
@@ -314,7 +372,7 @@ def _fill_masked_pixels(data, mask, nonfinite):
     return data
 
 
-def _clean_masked_pixels(data, mask, bad_mask, size=5):
+def _clean_masked_pixels(data, mask, bad_mask, *, size=5):
     """
     Clean masked pixels in an image.
 

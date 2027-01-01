@@ -302,7 +302,7 @@ class TestInputValidation:
 
     @pytest.mark.parametrize('name', ['data', 'error', 'mask', 'background',
                                       'effective_gain'])
-    @pytest.mark.parametrize('kind', ['list', 'masked', 'quantity'])
+    @pytest.mark.parametrize('kind', ['list', 'masked'])
     def test_not_ndarray(self, scene, name, kind):
         """
         Test that inputs that are not plain arrays raise an error.
@@ -314,10 +314,8 @@ class TestInputValidation:
         value = kwargs[name]
         if kind == 'list':
             kwargs[name] = value.tolist()
-        elif kind == 'masked':
-            kwargs[name] = np.ma.MaskedArray(value)
         else:
-            kwargs[name] = value * u.adu
+            kwargs[name] = np.ma.MaskedArray(value)
         if name == 'effective_gain':
             kwargs['error'] = None
             kwargs['readnoise'] = 1.0
@@ -334,6 +332,15 @@ class TestInputValidation:
         match = 'error must be a numpy.ndarray'
         with pytest.raises(TypeError, match=match):
             remove_cosmics(data, 1, 40, 50, error=0.1)
+
+    def test_mask_quantity(self, scene):
+        """
+        Test that a Quantity mask raises an error.
+        """
+        data, error, crmask = scene
+        match = 'mask must be a numpy.ndarray'
+        with pytest.raises(TypeError, match=match):
+            remove_cosmics(data, 1, 40, 50, error=error, mask=crmask * u.adu)
 
     def test_mask_dtype(self, scene):
         """
@@ -412,6 +419,105 @@ class TestInputValidation:
             remove_cosmics(data, 3, 2, 2, maxiter=maxiter, **kwargs)
 
 
+class TestQuantity:
+    """
+    Tests for remove_cosmics with Quantity inputs.
+    """
+
+    def test_error(self, scene):
+        """
+        Test that Quantity inputs give the same results as arrays and
+        that the cleaned image has the units of the data.
+        """
+        data, error, _ = scene
+        expected = remove_cosmics(data, 1, 40, 50, error=error, background=10)
+        clean, crmask = remove_cosmics(data << u.Jy, 1, 40, 50,
+                                       error=error << u.Jy,
+                                       background=10 << u.Jy)
+        assert_equal(clean.unit, u.Jy)
+        assert_array_equal(clean.value, expected[0])
+        assert_array_equal(crmask, expected[1])
+
+    def test_convertible_units(self, scene):
+        """
+        Test that the error and background are converted to the units of
+        the data.
+        """
+        data, error, _ = scene
+        background = np.full(data.shape, 10.0)
+        expected = remove_cosmics(data, 1, 40, 50, error=error,
+                                  background=background)
+        clean, crmask = remove_cosmics(data << u.Jy, 1, 40, 50,
+                                       error=(error * 1000) << u.mJy,
+                                       background=(background * 1000) << u.mJy)
+        assert_equal(clean.unit, u.Jy)
+        assert_allclose(clean.value, expected[0], rtol=1e-12)
+        assert_array_equal(crmask, expected[1])
+
+    def test_noise_model(self, scene):
+        """
+        Test Quantity inputs with an effective gain and a read noise.
+        """
+        data, _, _ = scene
+        gain = np.full(data.shape, 4.0)
+        expected = remove_cosmics(data, 1, 5, 5, background=5,
+                                  effective_gain=gain, readnoise=0.5)
+        unit = u.electron / u.adu
+        clean, crmask = remove_cosmics(data << u.adu, 1, 5, 5,
+                                       background=5 << u.adu,
+                                       effective_gain=gain << unit,
+                                       readnoise=0.5 << u.electron)
+        assert_equal(clean.unit, u.adu)
+        assert_array_equal(clean.value, expected[0])
+        assert_array_equal(crmask, expected[1])
+
+    @pytest.mark.parametrize('name', ['data', 'error', 'background',
+                                      'effective_gain', 'readnoise'])
+    def test_mixed_units(self, scene, name):
+        """
+        Test that an error is raised if only some of the inputs are
+        Quantity objects.
+        """
+        data, error, _ = scene
+        kwargs = {'data': data << u.adu, 'background': 10 << u.adu}
+        if name in ('effective_gain', 'readnoise'):
+            kwargs['effective_gain'] = 4.0 << (u.electron / u.adu)
+            kwargs['readnoise'] = 0.5 << u.electron
+        else:
+            kwargs['error'] = error << u.adu
+        kwargs[name] = kwargs[name].value
+
+        match = 'is a Quantity, then they must all be Quantity objects'
+        with pytest.raises(ValueError, match=match):
+            remove_cosmics(kwargs.pop('data'), 1, 40, 50, **kwargs)
+
+    def test_incompatible_units(self, scene):
+        """
+        Test that an error is raised if the units of the inputs are not
+        compatible.
+        """
+        data, error, _ = scene
+        match = 'are not convertible'
+        with pytest.raises(u.UnitConversionError, match=match):
+            remove_cosmics(data << u.adu, 1, 40, 50, error=error << u.s)
+
+        with pytest.raises(u.UnitConversionError, match=match):
+            remove_cosmics(data << u.adu, 1, 40, 50,
+                           effective_gain=4.0 << u.s,
+                           readnoise=0.5 << u.electron)
+
+    def test_missing_noise_inputs(self, scene):
+        """
+        Test that an error is raised if the data is a Quantity and the
+        error array and readnoise are not input.
+        """
+        data, _, _ = scene
+        match = 'effective_gain and readnoise must be input if error is not'
+        with pytest.raises(ValueError, match=match):
+            remove_cosmics(data << u.adu, 1, 40, 50,
+                           effective_gain=4.0 << (u.electron / u.adu))
+
+
 def test_lacosmic_deprecated(scene):
     """
     Test that the deprecated lacosmic function warns and returns the
@@ -422,6 +528,20 @@ def test_lacosmic_deprecated(scene):
     with pytest.warns(AstropyDeprecationWarning, match=match):
         result = lacosmic(data, 1, 40, 50, error=error)
     expected = remove_cosmics(data, 1, 40, 50, error=error)
+    assert_array_equal(result[0], expected[0])
+    assert_array_equal(result[1], expected[1])
+
+
+def test_positional_optional_arguments(scene):
+    """
+    Test that passing optional arguments positionally is deprecated.
+    """
+    data, error, _ = scene
+    mask = np.zeros(data.shape, dtype=bool)
+    match = 'will be disallowed in a future release: error, mask'
+    with pytest.warns(AstropyDeprecationWarning, match=match):
+        result = remove_cosmics(data, 1, 40, 50, error, mask)
+    expected = remove_cosmics(data, 1, 40, 50, error=error, mask=mask)
     assert_array_equal(result[0], expected[0])
     assert_array_equal(result[1], expected[1])
 
