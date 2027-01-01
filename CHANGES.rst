@@ -18,6 +18,10 @@ General
 New Features
 ^^^^^^^^^^^^
 
+- ``remove_cosmics`` now accepts ``Quantity`` objects for the ``data``,
+  ``error``, ``background``, ``effective_gain``, and ``readnoise``
+  inputs. The cleaned image then has the units of ``data``.
+
 Bug Fixes
 ^^^^^^^^^
 
@@ -44,11 +48,21 @@ Bug Fixes
 API Changes
 ^^^^^^^^^^^
 
-- The ``remove_cosmics`` array inputs must now be ``numpy.ndarray``
-  objects. Lists, masked arrays, and ``Quantity`` objects raise a
-  ``TypeError``. The ``error``, ``mask``, ``background``, and
-  ``effective_gain`` arrays must have the same shape as ``data``, which
-  must be a 2D array.
+- Passing the optional ``remove_cosmics`` arguments (``error``,
+  ``mask``, ``background``, ``effective_gain``, ``readnoise``,
+  ``maxiter``, and ``border_mode``) positionally is deprecated. They
+  will be keyword-only in a future version.
+
+- The ``remove_cosmics`` array inputs must now be ``numpy.ndarray`` or
+  ``Quantity`` objects. Lists and masked arrays raise a ``TypeError``.
+  The ``error``, ``mask``, ``background``, and ``effective_gain`` arrays
+  must have the same shape as ``data``, which must be a 2D array.
+
+- If any of the ``remove_cosmics`` ``data``, ``error``, ``background``,
+  ``effective_gain``, or ``readnoise`` inputs is a ``Quantity``, then
+  they must all be ``Quantity`` objects with compatible units. The
+  ``effective_gain`` and ``readnoise`` inputs are checked only if
+  ``error`` is not input.
 
 - The ``remove_cosmics`` ``data`` array must now have a floating-point
   dtype. Integer images, which previously raised an unclear error or
