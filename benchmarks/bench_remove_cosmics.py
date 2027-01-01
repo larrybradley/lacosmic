@@ -3,9 +3,9 @@
 """
 Benchmarks for lacosmic.remove_cosmics.
 
-The benchmarks cover the scaling of remove_cosmics with the image size
-and with the number of cosmic rays, and its cost for a set of input
-configurations.
+The benchmarks cover the scaling of remove_cosmics with the image size,
+the number of cosmic rays, and the number of threads, and its cost for
+a set of input configurations.
 
 Run ``python benchmarks/bench_remove_cosmics.py --help`` to see the
 available options.
@@ -113,6 +113,59 @@ def bench_cosmics(n_cosmics_list, *, size=1024, repeats=3, seed=0):
         print(f'{n_cosmics:>13}{crpix:>11}{f"{t_best:.3f}s":>10}')
 
 
+def bench_threads(sizes, n_threads_list, *, density=500, repeats=3, seed=0):
+    """
+    Benchmark remove_cosmics versus the number of threads.
+
+    Speedups are reported relative to the first value in
+    ``n_threads_list``. The ``n_threads`` keyword is not passed for a
+    value of 1, so that a version of lacosmic without the keyword gives
+    the single-threaded time. The other values are then reported as
+    failed.
+
+    Parameters
+    ----------
+    sizes : list of int
+        The image sizes. Each image is ``(size, size)``.
+
+    n_threads_list : list of int
+        The ``n_threads`` values to benchmark.
+
+    density : int, optional
+        The number of cosmic rays per megapixel.
+
+    repeats : int, optional
+        The number of repeats for each timing (best time is kept).
+
+    seed : int, optional
+        The random number generator seed.
+    """
+    print(f'\n== Number of threads ({density} cosmic rays per megapixel) ==')
+    header = f'{"image":>12}'
+    for n_threads in n_threads_list:
+        header += f'{f"n_threads={n_threads}":>20}'
+    print(header)
+
+    for size in sizes:
+        n_cosmics = round(density * size * size / 1.0e6)
+        data, error = bench_helpers.make_scene(size, n_cosmics, seed=seed)
+        row = f'{f"{size}x{size}":>12}'
+        t_ref = None
+        for n_threads in n_threads_list:
+            kwargs = {} if n_threads == 1 else {'n_threads': n_threads}
+            t_best, crpix = _time_remove_cosmics(data, repeats=repeats,
+                                                 error=error, **kwargs)
+            if t_best is None:
+                cell = f'failed ({crpix})'
+            elif t_ref is None:
+                t_ref = t_best
+                cell = f'{t_best:.3f}s'
+            else:
+                cell = f'{t_best:.3f}s ({t_ref / t_best:.2f}x)'
+            row += f'{cell:>20}'
+        print(row)
+
+
 def bench_inputs(*, size=1024, density=500, repeats=3, seed=0):
     """
     Benchmark remove_cosmics for a set of input configurations.
@@ -187,7 +240,8 @@ def main():
         description='Benchmarks for lacosmic.remove_cosmics.')
     parser.add_argument('--sizes', default='512,1024,2048',
                         help='comma-separated image sizes for the image '
-                             'size benchmark (default: %(default)s)')
+                             'size and thread benchmarks '
+                             '(default: %(default)s)')
     parser.add_argument('--size', type=int, default=1024,
                         help='image size for the other benchmarks '
                              '(default: %(default)s)')
@@ -195,9 +249,12 @@ def main():
                         help='comma-separated numbers of cosmic rays for '
                              'the cosmic-ray benchmark '
                              '(default: %(default)s)')
+    parser.add_argument('--n-threads', default='1,2,4,8',
+                        help='comma-separated n_threads values for the '
+                             'thread benchmark (default: %(default)s)')
     parser.add_argument('--density', type=int, default=500,
                         help='number of cosmic rays per megapixel for the '
-                             'image size and input benchmarks '
+                             'image size, thread, and input benchmarks '
                              '(default: %(default)s)')
     parser.add_argument('--repeats', type=int, default=3,
                         help='number of repeats per timing; the best '
@@ -206,7 +263,8 @@ def main():
                         help='random number generator seed '
                              '(default: %(default)s)')
     parser.add_argument('--which', default='all',
-                        choices=['all', 'sizes', 'cosmics', 'inputs'],
+                        choices=['all', 'sizes', 'cosmics', 'threads',
+                                 'inputs'],
                         help='which benchmark to run '
                              '(default: %(default)s)')
     bench_helpers.add_memory_argument(parser)
@@ -215,6 +273,7 @@ def main():
 
     sizes = bench_helpers.parse_int_list(args.sizes)
     n_cosmics_list = bench_helpers.parse_int_list(args.n_cosmics)
+    n_threads_list = bench_helpers.parse_int_list(args.n_threads)
 
     bench_helpers.print_environment()
 
@@ -224,6 +283,9 @@ def main():
     if args.which in ('all', 'cosmics'):
         bench_cosmics(n_cosmics_list, size=args.size, repeats=args.repeats,
                       seed=args.seed)
+    if args.which in ('all', 'threads'):
+        bench_threads(sizes, n_threads_list, density=args.density,
+                      repeats=args.repeats, seed=args.seed)
     if args.which in ('all', 'inputs'):
         bench_inputs(size=args.size, density=args.density,
                      repeats=args.repeats, seed=args.seed)

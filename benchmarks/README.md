@@ -38,6 +38,10 @@ background, Gaussian stars, and straight cosmic-ray trails:
 - the scaling with the number of cosmic rays for a fixed image size,
   which shows the cost of identifying and cleaning the cosmic-ray
   pixels
+- the scaling with the number of threads (`n_threads`) for each image
+  size, with speedups relative to the first thread count (a version of
+  lacosmic without the `n_threads` keyword gives the single-threaded
+  time and reports the other thread counts as failed)
 - a set of input configurations: an error array, the noise model
   (`effective_gain` and `readnoise`) with and without a `background`,
   float32 arrays, a bad-pixel mask, a region of NaN pixels, a masked
@@ -51,5 +55,6 @@ cosmic rays.
 python benchmarks/bench_remove_cosmics.py
 python benchmarks/bench_remove_cosmics.py --which sizes --sizes 1024,4096
 python benchmarks/bench_remove_cosmics.py --which cosmics --n-cosmics 0,20000
+python benchmarks/bench_remove_cosmics.py --which threads --n-threads 1,4,16
 python benchmarks/bench_remove_cosmics.py --which inputs --size 2048 --memory
 ```
