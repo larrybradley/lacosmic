@@ -18,6 +18,9 @@ __all__ = ['remove_cosmics']
 _OPTIONAL_ARGS = ['error', 'mask', 'background', 'effective_gain',
                   'readnoise', 'maxiter', 'border_mode']
 
+# The number of pixels that are cleaned at a time
+_CLEAN_CHUNK_SIZE = 4096
+
 
 @deprecated(since='1.4', message=('The lacosmic function is deprecated and '
                                   'will be removed in a future version. Use '
@@ -412,15 +415,25 @@ def _clean_masked_pixels(data, mask, bad_mask, *, size=5):
         return data
 
     padded = np.pad(data_nanmask, size // 2, constant_values=np.nan)
+    all_windows = sliding_window_view(padded, (size, size))
     yidx, xidx = mask.nonzero()
-    windows = sliding_window_view(padded, (size, size))[yidx, xidx]
-    windows = windows.reshape(len(yidx), -1)
-    expand = np.isnan(windows).all(axis=1)
-    data[yidx[~expand], xidx[~expand]] = np.nanmedian(windows[~expand], axis=1)
 
-    for y, x in zip(yidx[expand], xidx[expand], strict=True):
-        data[y, x] = _expanded_median(data_nanmask, y, x, size)
-    if (nexpanded := np.count_nonzero(expand)) > 0:
+    # The windows of the masked pixels are copied in chunks to limit the
+    # memory use
+    nexpanded = 0
+    for start in range(0, len(yidx), _CLEAN_CHUNK_SIZE):
+        ychunk = yidx[start:start + _CLEAN_CHUNK_SIZE]
+        xchunk = xidx[start:start + _CLEAN_CHUNK_SIZE]
+        windows = all_windows[ychunk, xchunk].reshape(len(ychunk), -1)
+        expand = np.isnan(windows).all(axis=1)
+        data[ychunk[~expand], xchunk[~expand]] = np.nanmedian(
+            windows[~expand], axis=1)
+
+        for y, x in zip(ychunk[expand], xchunk[expand], strict=True):
+            data[y, x] = _expanded_median(data_nanmask, y, x, size)
+        nexpanded += np.count_nonzero(expand)
+
+    if nexpanded > 0:
         log.debug(f'    Found {nexpanded} {size}x{size} masked regions while '
                   'cleaning.')
     return data

@@ -3,6 +3,8 @@
 Tests for the core module.
 """
 
+import tracemalloc
+
 import astropy.units as u
 import numpy as np
 import pytest
@@ -33,6 +35,20 @@ def scene():
     data = img + 10.0 * crmask
     error = np.full(img.shape, 0.1)
     return data, error, crmask
+
+
+def peak_memory(func):
+    """
+    Return the peak memory, in bytes, that is allocated while calling a
+    function.
+    """
+    tracemalloc.start()
+    try:
+        start = tracemalloc.get_traced_memory()[0]
+        func()
+        return tracemalloc.get_traced_memory()[1] - start
+    finally:
+        tracemalloc.stop()
 
 
 def assert_cleaned(clean, data, crmask):
@@ -133,6 +149,30 @@ class TestRemoveCosmics:
                                        readnoise=0)
         assert_array_equal(crmask, crmask_ref)
         assert_array_equal(clean, np.ones((7, 7)))
+
+    def test_many_cosmics(self):
+        """
+        Test an image where a large fraction of the pixels are cosmic
+        rays, which must not need much more memory than an image with a
+        single cosmic ray.
+        """
+        rng = np.random.default_rng(0)
+        shape = (384, 384)
+        cr_fraction = 0.3
+        crmask_ref = rng.random(shape) < cr_fraction
+        data = np.where(crmask_ref, 1000.0, 1.0)
+        error = np.ones(shape)
+        clean, crmask = remove_cosmics(data, 2, 5, 3, error=error)
+        assert_array_equal(crmask, crmask_ref)
+        assert_array_equal(clean, np.ones(shape))
+
+        single = np.ones(shape)
+        single[100, 100] = 1000.0
+        peak_single = peak_memory(
+            lambda: remove_cosmics(single, 2, 5, 3, error=error))
+        peak_many = peak_memory(
+            lambda: remove_cosmics(data, 2, 5, 3, error=error))
+        assert_allclose(peak_many / peak_single, 1.0, atol=0.5)
 
     def test_no_log_output(self, scene):
         """
